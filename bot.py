@@ -413,7 +413,6 @@ async def cmd_stats(message: types.Message):
     h, m = divmod(m, 60)
     elapsed_str = f"{h}h {m}m {s}s" if h else f"{m}m {s}s"
 
-    # Layout Text exakt wie im Screenshot
     layout = f"""
 {ASCII_LOGO}
                      Verkäufer119
