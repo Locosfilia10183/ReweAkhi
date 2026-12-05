@@ -32,7 +32,7 @@ except ImportError:
 
 BOT_TOKEN = "9147312369:AAFwxL_BH0CTbot96pyhQfuARYPWZAuExoE"
 
-# Proxys als Tupel: (Typ, IP, Port, Auth, User, Pass)
+# Proxys als Tupel: (Typ, IP, Port, Auth, User, Pass
 PROXIES = [
     (socks.SOCKS5, "45.38.107.97", 6014, True, "nimrboiy", "etgx3yd5aq2t"),
     (socks.SOCKS5, "198.23.243.226", 6361, True, "nimrboiy", "etgx3yd5aq2t"),
