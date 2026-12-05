@@ -349,19 +349,20 @@ def worker(e, p, target, checker_type, keywords):
 
 async def live_stats_loop(chat_id: int, message_id: int, checker_type: str, target: str):
     while STATE["running"]:
-        elapsed = time.time() - STATE["start_time"]
-        cpm = (STATE["checked"] / max(1, elapsed)) * 60 if STATE["checked"] > 0 else 0.0
-        hitrate = (STATE["hits"] / max(1, STATE["checked"])) * 100 if STATE["checked"] > 0 else 0.0
-        rejects = STATE["bad_login"] + STATE["no_ebon"]
-        
-        secs = int(elapsed)
-        m, s = divmod(secs, 60)
-        h, m = divmod(m, 60)
-        elapsed_str = f"{h}h {m}m {s}s" if h else f"{m}m {s}s"
-        
-        title = "REWE eBON" if checker_type == "rewe" else f"INBOXER"
-        
-        layout = f"""
+        try:
+            elapsed = time.time() - STATE["start_time"]
+            cpm = (STATE["checked"] / max(1, elapsed)) * 60 if STATE["checked"] > 0 else 0.0
+            hitrate = (STATE["hits"] / max(1, STATE["checked"])) * 100 if STATE["checked"] > 0 else 0.0
+            rejects = STATE["bad_login"] + STATE["no_ebon"]
+            
+            secs = int(elapsed)
+            m, s = divmod(secs, 60)
+            h, m = divmod(m, 60)
+            elapsed_str = f"{h}h {m}m {s}s" if h else f"{m}m {s}s"
+            
+            title = "REWE eBON" if checker_type == "rewe" else "INBOXER"
+            
+            layout = f"""
 -----------------------------
         Verkäufer119
       {title[:20]}
@@ -376,7 +377,6 @@ Checked: {STATE['checked']} / {STATE['total']}
 [/] CPM: {int(cpm)}   [»] Can: {STATE['total'] - STATE['checked']}
 -----------------------------
 """
-        try:
             await bot.edit_message_text(
                 chat_id=chat_id, 
                 message_id=message_id, 
@@ -384,9 +384,9 @@ Checked: {STATE['checked']} / {STATE['total']}
                 parse_mode="HTML"
             )
         except Exception:
-            pass
+            pass # Ignoriert Rate-Limits oder "Message not modified"
 
-        await asyncio.sleep(1)
+        await asyncio.sleep(1.5) # Etwas entspannter, um Telegram nicht zu spammen
 
 async def run_checker(chat_id: int, accounts: list, target: str, checker_type: str, keywords: str):
     global STATE, RECENT_HITS, HITS_MEM, BAD_LOGIN_MEM, NO_EBON_MEM
@@ -407,9 +407,9 @@ async def run_checker(chat_id: int, accounts: list, target: str, checker_type: s
 
     loop = asyncio.get_running_loop()
     
-    # 35 THREADS
-    with ThreadPoolExecutor(max_workers=35) as pool:
-        chunk_size = 35
+    # 20 THREADS, KEINE PROXYS
+    with ThreadPoolExecutor(max_workers=20) as pool:
+        chunk_size = 20
         for i in range(0, len(accounts), chunk_size):
             if STOP_EVENT.is_set():
                 break
