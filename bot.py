@@ -27,7 +27,7 @@ except ImportError:
         PDF_OK = False
 
 # TRAGE HIER DEINEN TOKEN EIN:
-BOT_TOKEN = "9147312369:AAF95IHLd06M-KHeORt45KbhN8Lm1S5r2lg"
+BOT_TOKEN = "9147312369:AAFwxL_BH0CTbot96pyhQfuARYPWZAuExoE"
 TARGET_EMAIL = "ebon@mailing.rewe.de"
 
 bot = Bot(token=BOT_TOKEN)
