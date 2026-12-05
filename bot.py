@@ -344,7 +344,8 @@ async def run_checker(chat_id: int, accounts: list):
 
     loop = asyncio.get_running_loop()
     
-    with ThreadPoolExecutor(max_workers=50) as pool:
+    # HIER IST DER FIX: Nur noch 10 Threads statt 50
+    with ThreadPoolExecutor(max_workers=10) as pool:
         tasks = [loop.run_in_executor(pool, worker, e, p) for e, p in accounts]
         try:
             await asyncio.gather(*tasks)
