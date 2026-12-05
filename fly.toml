@@ -1,18 +1,35 @@
-app = "rewe-bot-final"
-primary_region = "fra"
+# fly.toml app configuration file generated for rewe-bot-final on 2026-12-05T15:06:35Z
+#
+# See https://docs.fly.io/reference/configuration for information about how to use this file.
+#
+
+app = 'rewe-bot-final'
+primary_region = 'fra'
 
 [build]
-
 [env]
-  PORT = "8080"
+  PORT = '8080'
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = 'stop'
+  auto_start_machines = true
+  min_machines_running = 0
+  processes = ['app']
 
 [[services]]
+  protocol = 'tcp'
   internal_port = 8080
-  protocol = "tcp"
-  auto_stop_machines = false
+  auto_stop_machines = 'off'
   auto_start_machines = true
   min_machines_running = 1
 
-[[services.ports]]
-  port = 80
-  handlers = ["http"]
+  [[services.ports]]
+    port = 80
+    handlers = ['http']
+
+[[vm]]
+  memory = '256mb'
+  cpu_kind = 'shared'
+  cpus = 1
