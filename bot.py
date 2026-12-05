@@ -27,7 +27,7 @@ except ImportError:
         PDF_OK = False
 
 # TRAGE HIER DEINEN TOKEN EIN:
-BOT_TOKEN = "9147312369:AAF95IHLd06M-KHeORt45KbhN8Lm1S5r2lg"
+BOT_TOKEN = "DEIN_BOT_TOKEN_HIER_EINTRAGEN"
 TARGET_EMAIL = "ebon@mailing.rewe.de"
 
 bot = Bot(token=BOT_TOKEN)
@@ -344,13 +344,10 @@ async def run_checker(chat_id: int, accounts: list):
 
     loop = asyncio.get_running_loop()
     
-    # HIER IST DER FIX: Nur noch 10 Threads statt 50
-    with ThreadPoolExecutor(max_workers=10) as pool:
+    # DEIN WUNSCH: 50 THREADS
+    with ThreadPoolExecutor(max_workers=50) as pool:
         tasks = [loop.run_in_executor(pool, worker, e, p) for e, p in accounts]
-        try:
-            await asyncio.gather(*tasks)
-        except Exception:
-            pass
+        await asyncio.gather(*tasks)
 
     STATE["running"] = False
     await send_results(chat_id, stopped=STOP_EVENT.is_set())
